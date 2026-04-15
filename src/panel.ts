@@ -1,5 +1,8 @@
 import * as Automerge from "@automerge/automerge";
+import { Repo, stringifyAutomergeUrl } from "@automerge/automerge-repo";
+import type { DocumentId, DocHandle } from "@automerge/automerge-repo";
 import { JSONEditor, Mode } from "vanilla-jsoneditor";
+import { DevtoolsNetworkAdapter, type Transport, type WireFrame } from "./adapter";
 
 type DbCard = {
   name: string;
@@ -30,14 +33,46 @@ type View =
 const appEl = document.getElementById("app")!;
 let state: View = { kind: "home" };
 let editor: JSONEditor | null = null;
+let viewCleanup: (() => void) | null = null;
 
 function navigate(next: View) {
+  if (viewCleanup) {
+    try {
+      viewCleanup();
+    } catch {}
+    viewCleanup = null;
+  }
   if (editor) {
     editor.destroy();
     editor = null;
   }
   state = next;
   void render();
+}
+
+let panelRepo: Repo | null = null;
+function getPanelRepo(): Repo {
+  if (panelRepo) return panelRepo;
+  const port = browser.runtime.connect({ name: "amdt-panel" });
+  port.postMessage({ tabId: browser.devtools.inspectedWindow.tabId });
+  const handlers = new Set<(f: WireFrame) => void>();
+  port.onMessage.addListener((frame: unknown) => {
+    for (const h of Array.from(handlers)) h(frame as WireFrame);
+  });
+  const transport: Transport = {
+    send(frame) {
+      port.postMessage(frame);
+    },
+    onMessage(h) {
+      handlers.add(h);
+      return () => {
+        handlers.delete(h);
+      };
+    },
+  };
+  const adapter = new DevtoolsNetworkAdapter(transport);
+  panelRepo = new Repo({ network: [adapter as any] });
+  return panelRepo;
 }
 
 async function render() {
@@ -286,15 +321,54 @@ async function renderRepoDocument(
   title.textContent = docId;
   const sub = document.createElement("div");
   sub.className = "subtitle";
-  sub.textContent = "live";
+  sub.textContent = "Connecting…";
   text.appendChild(title);
   text.appendChild(sub);
   head.appendChild(text);
   body.appendChild(head);
 
-  body.appendChild(
-    empty("Live document view will be wired up when the sync bridge lands."),
-  );
+  const editorHost = document.createElement("div");
+  editorHost.className = "editor";
+  body.appendChild(editorHost);
+
+  let handle: DocHandle<unknown> | null = null;
+  let onChange: (() => void) | null = null;
+  viewCleanup = () => {
+    if (handle && onChange) handle.off("change", onChange);
+  };
+
+  try {
+    const repo = getPanelRepo();
+    const url = stringifyAutomergeUrl({ documentId: docId as DocumentId });
+    handle = await repo.find(url);
+    await handle.whenReady();
+  } catch (e) {
+    sub.textContent = `Failed: ${String(e)}`;
+    return;
+  }
+
+  const update = () => {
+    if (!handle) return;
+    const doc = handle.doc();
+    const ops = Automerge.getAllChanges(doc).length;
+    sub.textContent = `${ops} change${ops === 1 ? "" : "s"} · live`;
+    if (editor) editor.update({ json: toPlainJson(doc) as any });
+  };
+
+  editor = new JSONEditor({
+    target: editorHost,
+    props: {
+      content: { json: toPlainJson(handle.doc()) },
+      mode: Mode.tree,
+      readOnly: true,
+      mainMenuBar: false,
+      navigationBar: false,
+    },
+  });
+  update();
+
+  onChange = () => update();
+  handle.on("change", onChange);
 }
 
 // ──────────────────────────── Database ────────────────────────

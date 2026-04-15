@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@automerge/automerge": "^2.2.8",
+    "@automerge/automerge-repo": "^2.5.5",
     "vanilla-jsoneditor": "^3.12.0"
   },
   "devDependencies": {

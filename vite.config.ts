@@ -15,6 +15,9 @@ export default defineConfig({
       input: {
         devtools: resolve(__dirname, "src/devtools.ts"),
         panel: resolve(__dirname, "src/panel.ts"),
+        "page-inject": resolve(__dirname, "src/page-inject.ts"),
+        "content-script": resolve(__dirname, "src/content-script.ts"),
+        background: resolve(__dirname, "src/background.ts"),
       },
       output: {
         entryFileNames: "[name].js",

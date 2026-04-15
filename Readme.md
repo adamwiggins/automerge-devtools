@@ -9,3 +9,12 @@ documents stored in your browser's IndexedDb.
 2. Click **Load Temporary Add-on…**
 3. Select `extension/manifest.json`
 4. Open any page, open DevTools, switch to the **Automerge** tab
+
+## Live sync
+
+Follow the instructions in the dev tools UI to set the `window` shim to your
+local Automerge Repo.
+
+You'll also need to go to about:addons, select Automerge Dev Tools ... and turn
+all permissions on.
+

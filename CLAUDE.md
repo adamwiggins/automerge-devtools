@@ -17,8 +17,27 @@ WASM loading from `moz-extension://` works fine.
   - `devtools.ts` — registers the "Automerge" panel. Passes
     `icons/database.svg` as the tab icon. (Historically Firefox rejected
     `null` for this arg; an empty string or path both work.)
-  - `panel.ts` — single-file three-view app (home / database / document).
-    Imports `@automerge/automerge` and `vanilla-jsoneditor`.
+  - `panel.ts` — the devtools panel app (home / database / document /
+    repo / repo-document). Imports `@automerge/automerge`,
+    `@automerge/automerge-repo`, `vanilla-jsoneditor`.
+  - `adapter.ts` — panel-side custom `NetworkAdapter` +
+    `EventEmitter` shim + wire-format helpers. Used by `panel.ts` to
+    join its own `Repo` to the inspected page's `Repo` over the bridge.
+  - `page-inject.ts` — runs in the inspected page's **main world**.
+    Polls for `window.__AUTOMERGE_DEVTOOLS_REPO__ = { repo }` and
+    attaches a `NetworkAdapter` to `repo.networkSubsystem`.
+    Deliberately self-contained (duplicates a stripped adapter +
+    EventEmitter inline) so Vite emits one chunk with no cross-entry
+    dependencies — it's loaded as a classic `<script src>` and can't
+    resolve dynamic-import chunks.
+  - `content-script.ts` — runs in the isolated content-script world
+    on every page. Injects `dist/page-inject.js` via a `<script>` tag
+    at `document_start` and relays frames between `window.postMessage`
+    and a background runtime port. Must have zero imports so Vite's
+    `format: "es"` output is a plain classic script.
+  - `background.ts` — background script. Pairs the content-script
+    port and the devtools-panel port by `tabId`, buffering frames in
+    either direction until both sides are present. Also zero-imports.
 - `extension/` — the unpacked WebExtension
   - `manifest.json`, `devtools.html`, `panel.html` are hand-written.
   - `icons/database.svg` — used both as the extension icon (manifest
@@ -55,21 +74,60 @@ Gotchas:
   (`script-src 'self' 'wasm-unsafe-eval'`). No inline event handlers in
   `panel.html` — not even `onerror="this.remove()"` on a `<link>`. Wire
   everything from `panel.ts`.
+- **Firefox MV3 host permissions are opt-in.** With
+  `host_permissions: ["<all_urls>"]` in the manifest, static
+  `content_scripts` whose matches overlap with an *ungranted* host
+  permission do not auto-inject. Symptom: the background script is
+  alive, the panel connects, but `[amdt bg] panel init … content
+  present: false` and no `[amdt page]` logs appear. Fix: go to
+  `about:addons` → Automerge Dev Tools → Permissions → enable
+  "Access your data for all websites" once. Long-term fix would be to
+  drop the always-on permission and inject on demand under `activeTab`.
+- CSP warnings about `Missing 'unsafe-eval'` pointing at a `new
+  Function('')` inside `panel.js` are noise — that's a cbor-x (pulled
+  in by `automerge-repo`) capability probe wrapped in try/catch; it
+  expects to fail under strict CSP and falls back to a slower object
+  reader (`inlineObjectReadThreshold = Infinity`).
+- Build-time Rollup warnings about `splice`/`updateText`/`getCursor*`
+  "not exported by @automerge/automerge/slim" are harmless as long as
+  we don't exercise Text-ref code paths. `automerge-repo` imports the
+  `slim` build; the full `@automerge/automerge` we also pull in
+  self-initializes the wasm and Vite de-dupes the underlying module.
 
-## UI: three views
+## UI: five views
 
 `src/panel.ts` keeps a single `state: View` in memory and re-renders on
-navigation. Views:
+navigation. `navigate()` runs a `viewCleanup` hook so per-view
+subscriptions (live `DocHandle` listeners) are torn down on exit.
 
-- **Home** — card grid of databases that pass the automerge heuristic.
-  Each card shows `N documents · SIZE`.
-- **Database** — list of documents in the selected DB, sorted by size
-  descending (we have no timestamp data, so size is the best available
-  ordering). Each row: docId (monospace), size.
-- **Document** — full doc reconstructed and rendered read-only in
-  `vanilla-jsoneditor` (`Mode.tree`). Header shows `SIZE · N changes`.
+The home screen has **two sections**, stacked:
+- **Currently open** — the inspected page's live Repo, detected by
+  probing for `window.__AUTOMERGE_DEVTOOLS_REPO__`. If no shim is
+  present, this section shows help text with the one-liner the app
+  needs to add (`window.__AUTOMERGE_DEVTOOLS_REPO__ = { repo }`).
+- **Stored in IndexedDB** — the existing heuristic-matched database
+  cards.
 
-Breadcrumb header: `Automerge Dev Tools` → (database icon + db name).
+Views:
+- **Home** — two-section layout described above.
+- **Database** — list of documents in an IDB-matched DB, sorted by
+  size descending. Static snapshot, read through `inspectedWindow.eval`.
+- **Document** (IDB path) — reconstructs the doc from snapshot +
+  incremental chunks via `Automerge.load`/`loadIncremental` and renders
+  read-only in `vanilla-jsoneditor` (`Mode.tree`). Header shows
+  `SIZE · N changes`.
+- **Repo** — list of documents in the live page Repo. Currently still
+  enumerated via `inspectedWindow.eval` of `Object.keys(repo.handles)`;
+  could be upgraded later to use the sync bridge and show a "live"
+  marker for docs with pending changes.
+- **Repo document** — lazy-initializes the panel-side `Repo` (see
+  "Sync bridge" below), calls `repo.find(stringifyAutomergeUrl({
+  documentId }))`, and subscribes to the returned `DocHandle`'s
+  `change` event to re-render. Header shows `N changes · live`. Edits
+  made in the panel (not yet exposed in UI) would sync back to the
+  page's Repo as a new actor.
+
+Breadcrumb header: `Automerge Dev Tools` → (database icon + db/repo name).
 The doc ID is intentionally *not* in the breadcrumb — it would duplicate
 the section head below it. Both crumbs navigate back when clicked.
 
@@ -78,11 +136,82 @@ Automerge docs contain proxies and may hold `Uint8Array` values, which
 stringify(...))` round trip with a replacer that stringifies `Uint8Array`
 to `<Uint8Array Nb>`.
 
-Write support is deliberately out of scope for now: the page's live
-`Repo` wouldn't see writes made directly to IDB, and concurrent writes
-would race. Revisit once there's a page-side hook.
+Write support in the IDB path is deliberately out of scope: the page's
+live `Repo` wouldn't see writes made directly to IDB, and concurrent
+writes would race. The sync-bridge path (Repo view) doesn't have this
+problem — edits can go through the panel's own `Repo` and flow back as
+a new actor — but no edit UI is wired yet.
 
-## Page ↔ panel bridge
+## Sync bridge (panel ↔ page Repo)
+
+The "Currently open" and Repo views use a live sync bridge so the
+panel can `repo.find(id)` the same documents the page has open and
+receive reactive updates. Architecture:
+
+```
+page Repo ──postMessage── content script ──runtime port── background ──runtime port── panel Repo
+```
+
+Four hops, one `browser.runtime.Port` on each end of the background.
+
+**Shim.** The app opts in by setting
+`window.__AUTOMERGE_DEVTOOLS_REPO__ = { repo }`. Optional `name` field
+overrides the default "Repo for \<host>" label shown on the card.
+
+**NetworkAdapter**. Both sides use a custom `DevtoolsNetworkAdapter`
+(one copy in `src/adapter.ts` for the panel, another inlined into
+`src/page-inject.ts` to keep it a single chunk). The adapter is
+**duck-typed** — `NetworkSubsystem.addNetworkAdapter` only calls
+`.on/.connect/.send/.isReady/.whenReady`, no `instanceof` checks —
+so bundling our own tiny class alongside the user's copy of
+`automerge-repo` is fine even though they're different class
+identities.
+
+**Wire protocol.** Small frame envelope; see `WireFrame` in
+`src/adapter.ts`. Three kinds: `hello` / `hello-ack` (peer
+announcements that carry a `peerId`), `bye`, and `msg` (a wrapped
+`RepoMessage`). Because runtime ports re-serialize, the `data:
+Uint8Array` field on sync messages is **base64-encoded** on the wire
+and decoded by the receiving adapter (`toWire` / `fromWire`).
+
+**Handshake.** Each side sends `hello` on `adapter.connect()`. On
+receiving a `hello` the other side emits `peer-candidate` to its
+`NetworkSubsystem` and replies with a `hello-ack` so an early hello
+(arriving before the receiver had connected) still gets acknowledged.
+The background buffers frames in both directions until its per-tab
+pair (content-script port + panel port) is complete.
+
+**Lazy construction.** The panel-side `Repo` is not created on home
+load — `getPanelRepo()` runs on first navigation into a repo-document
+view. That's when the panel port connects to the background and the
+handshake runs. Until that point the page-side adapter sits idle
+(still attached to the user's Repo, but no peer known, so
+`NetworkSubsystem.send` drops messages to it — zero overhead).
+
+**Bootstrap order matters.** `content-script.ts` injects
+`page-inject.js` at `document_start`, but between injection and
+`page-inject`'s script-element execution the content script can't
+reach it. The content script therefore holds every inbound frame
+until the page posts an `inject-ready` event (first thing
+`page-inject` does after installing its `window.message` listener).
+Symmetrically, `page-inject` buffers inbound frames until it's found
+the shim and added the adapter to the Repo.
+
+**Tracing.** Every hop logs with an `[amdt …]` prefix:
+- `[amdt page]` — in the inspected page's own DevTools console
+  (page-inject runs in the main world).
+- `[amdt bg]` — in the extension background inspector at
+  `about:debugging` → Automerge Dev Tools → **Inspect**.
+- `[amdt panel]` — in the panel's own inspector (detach the DevTools
+  window and open DevTools on that).
+
+A happy-path click into a doc should show, in order: panel
+`adapter.connect` → `bg panel init … content present: true` →
+panel `adapter.recv hello` → panel `adapter.send request` → a
+stream of `adapter.recv msg sync` / `adapter.send sync`. If `content
+present` is `false` see the host-permission gotcha above.
+
+## IndexedDB bridge (eval-based)
 
 `browser.devtools.inspectedWindow.eval` runs a string in the inspected
 page. It does **not** await Promises — returning one fails to serialize.
@@ -144,9 +273,19 @@ load the doc anyway) via `Automerge.getAllChanges(doc).length`.
 
 ## Likely next steps
 
-- Live updates: poll or hook IndexedDB writes to refresh the panel.
+- Drop the always-on `<all_urls>` host permission and inject the
+  content script on-demand via `browser.scripting.executeScript` when
+  the user opens the panel (under `activeTab`).
+- Remove the `[amdt …]` tracing, or gate it behind a debug flag.
+- Upgrade the Repo view listing to use the sync bridge instead of the
+  eval enumeration, so it can mark "live" / show pending-change
+  counts without polling.
+- Wire an edit UI — `vanilla-jsoneditor` supports editable modes;
+  edits made in the panel would sync back to the page's Repo as a
+  separate actor (no race with IDB).
+- Live updates for the IDB-only views: poll or hook IndexedDB writes
+  so "Stored in IndexedDB" stats refresh without a manual reload.
 - Chrome port: `browser` → `chrome`, adapt manifest, verify WASM loads
-  under MV3 constraints (the panel is a regular extension page, so it
-  should — the service-worker restriction wouldn't apply here).
-- Optional write support, once we have a story for keeping the page's
-  live Repo in sync with panel-side edits.
+  under MV3 service-worker constraints. The panel is a regular
+  extension page so it should be fine; the background script is the
+  part that'll need to become a proper service worker.
