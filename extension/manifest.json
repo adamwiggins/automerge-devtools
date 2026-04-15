@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Automerge Dev Tools",
+  "version": "0.0.1",
+  "description": "Inspect Automerge documents stored in IndexedDB.",
+  "devtools_page": "devtools.html",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "automerge-devtools@automerge.org",
+      "strict_min_version": "115.0"
+    }
+  }
+}
