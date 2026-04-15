@@ -1,1 +1,1 @@
-browser.devtools.panels.create("Automerge", "", "panel.html");
+browser.devtools.panels.create("Automerge", "icons/database.svg", "panel.html");

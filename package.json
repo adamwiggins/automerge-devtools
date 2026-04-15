@@ -7,7 +7,8 @@
     "dev": "vite build --watch"
   },
   "dependencies": {
-    "@automerge/automerge": "^2.2.8"
+    "@automerge/automerge": "^2.2.8",
+    "vanilla-jsoneditor": "^3.12.0"
   },
   "devDependencies": {
     "@types/firefox-webext-browser": "^120.0.4",

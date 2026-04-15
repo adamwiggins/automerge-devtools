@@ -3,6 +3,10 @@
   "name": "Automerge Dev Tools",
   "version": "0.0.1",
   "description": "Inspect Automerge documents stored in IndexedDB.",
+  "icons": {
+    "48": "icons/database.svg",
+    "96": "icons/database.svg"
+  },
   "devtools_page": "devtools.html",
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
