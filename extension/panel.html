@@ -4,11 +4,22 @@
   <meta charset="utf-8">
   <title>Automerge Dev Tools</title>
   <style>
-    body { font-family: system-ui, sans-serif; padding: 1rem; }
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem; color: #222; }
+    h1 { font-size: 1rem; margin: 0 0 0.25rem; }
+    #status { color: #555; font-size: 0.85rem; margin-bottom: 1rem; }
+    section { border: 1px solid #ddd; border-radius: 4px; padding: 0.5rem 0.75rem; margin-bottom: 0.75rem; }
+    section h2 { font-size: 0.95rem; margin: 0 0 0.5rem; display: flex; align-items: center; gap: 0.5rem; }
+    .badge { background: #2a7; color: white; font-size: 0.7rem; padding: 0.1rem 0.4rem; border-radius: 3px; font-weight: normal; }
+    details { margin: 0.25rem 0; }
+    summary { cursor: pointer; font-size: 0.85rem; }
+    pre { background: #f4f4f4; padding: 0.5rem; overflow: auto; font-size: 0.75rem; margin: 0.25rem 0 0; }
+    .error { color: #b00; font-size: 0.8rem; }
   </style>
 </head>
 <body>
-  <h1>hello world</h1>
-  <script src="panel.js"></script>
+  <h1>Automerge Dev Tools</h1>
+  <div id="status">Loading…</div>
+  <div id="results"></div>
+  <script type="module" src="dist/panel.js"></script>
 </body>
 </html>
