@@ -24,7 +24,28 @@
 
     header {
       padding: 20px 24px 12px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
     }
+    header .crumbs { flex: 1; min-width: 0; }
+    .reload {
+      all: unset;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 6px;
+      cursor: pointer;
+      color: var(--muted);
+      flex: 0 0 32px;
+    }
+    .reload:hover { background: var(--hover); color: var(--fg); }
+    .reload:focus-visible { outline: 2px solid var(--accord); outline-offset: 2px; }
+    .reload .icon { width: 18px; height: 18px; flex-basis: 18px; }
+    .reload.spinning .icon { animation: spin 0.6s linear infinite; }
+    @keyframes spin { to { transform: rotate(-360deg); } }
     .crumbs {
       display: flex;
       align-items: center;
