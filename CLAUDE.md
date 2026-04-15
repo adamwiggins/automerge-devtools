@@ -62,13 +62,29 @@ So `src/panel.ts` has an `inspectedAsync` helper that:
 All complex data must be JSON-serializable — IDB keys that are Uint8Array
 are stringified to `"<binary>"` by the helper before returning.
 
-## Automerge-repo detection heuristic
+## Automerge-repo detection
 
-`looksLikeAutomergeRepo` checks for a `documents` object store whose keys
-are arrays shaped `[docId, "snapshot" | "incremental" | "sync-state", ...]`.
-This matches `@automerge/automerge-repo-storage-indexeddb`. Verify this
-against a real automerge-repo app before relying on it — the adapter may
-have evolved.
+The default database/store names are `"automerge"` / `"documents"`, but
+both are user-overridable via
+`new IndexedDBStorageAdapter(dbName, storeName)`, so matching by name
+alone would miss custom configs. Detect by **content fingerprint**
+instead:
+
+1. Every adapter instance writes a singleton entry with key
+   `["storage-adapter-id"]` — presence of this key is a strong signal.
+2. Document chunks are keyed
+   `[documentId, "snapshot" | "incremental" | "sync-state", hash]` —
+   any such key in a store is also a strong signal.
+3. Storage values are `{ key: string[], binary: Uint8Array }`.
+
+`looksLikeAutomergeRepo` (in `src/panel.ts`) flags any DB containing a
+store with either signal. Matching DBs render at the top with the
+`automerge-repo` badge; non-matching DBs are collapsed under an "Other
+IndexedDB databases" `<details>`.
+
+Sources (verified against automerge-repo `main` at time of writing):
+- `packages/automerge-repo-storage-indexeddb/src/index.ts` — adapter defaults
+- `packages/automerge-repo/src/storage/StorageSubsystem.ts` — key shapes
 
 ## Likely next steps
 
