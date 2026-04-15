@@ -15,10 +15,17 @@ type DocRow = {
   chunkCount: number;
 };
 
+type RepoInfo = {
+  name: string;
+  docCount: number;
+};
+
 type View =
   | { kind: "home" }
   | { kind: "database"; db: DbCard }
-  | { kind: "document"; db: DbCard; docId: string };
+  | { kind: "document"; db: DbCard; docId: string }
+  | { kind: "repo"; repo: RepoInfo }
+  | { kind: "repo-document"; repo: RepoInfo; docId: string };
 
 const appEl = document.getElementById("app")!;
 let state: View = { kind: "home" };
@@ -43,7 +50,9 @@ async function render() {
   try {
     if (state.kind === "home") await renderHome(body);
     else if (state.kind === "database") await renderDatabase(body, state.db);
-    else await renderDocument(body, state.db, state.docId);
+    else if (state.kind === "document") await renderDocument(body, state.db, state.docId);
+    else if (state.kind === "repo") await renderRepo(body, state.repo);
+    else await renderRepoDocument(body, state.repo, state.docId);
   } catch (err) {
     const p = document.createElement("p");
     p.className = "error";
@@ -67,7 +76,7 @@ function renderHeader(): HTMLElement {
   };
   crumbs.appendChild(home);
 
-  if (state.kind !== "home") {
+  if (state.kind === "database" || state.kind === "document") {
     crumbs.appendChild(sep());
     const dbLink = document.createElement("a");
     dbLink.href = "#";
@@ -82,6 +91,21 @@ function renderHeader(): HTMLElement {
       navigate({ kind: "database", db });
     };
     crumbs.appendChild(dbLink);
+  } else if (state.kind === "repo" || state.kind === "repo-document") {
+    crumbs.appendChild(sep());
+    const link = document.createElement("a");
+    link.href = "#";
+    link.className = "crumb-db";
+    link.appendChild(icon("database"));
+    const label = document.createElement("span");
+    label.textContent = state.repo.name;
+    link.appendChild(label);
+    const repo = state.repo;
+    link.onclick = (e) => {
+      e.preventDefault();
+      navigate({ kind: "repo", repo });
+    };
+    crumbs.appendChild(link);
   }
 
   header.appendChild(crumbs);
@@ -110,36 +134,167 @@ function sep() {
 // ──────────────────────────── Home ────────────────────────────
 
 async function renderHome(body: HTMLElement) {
-  body.appendChild(loading("Scanning IndexedDB…"));
-  const dbs = await enumerateDbs();
-  body.innerHTML = "";
+  const openSection = document.createElement("section");
+  openSection.className = "home-section";
+  const openHead = document.createElement("h2");
+  openHead.textContent = "Currently open";
+  openSection.appendChild(openHead);
+  const openBody = document.createElement("div");
+  openBody.appendChild(loading("Checking for live repo…"));
+  openSection.appendChild(openBody);
+  body.appendChild(openSection);
 
-  if (dbs.length === 0) {
-    body.appendChild(empty("No automerge-repo databases detected on this page."));
-    return;
-  }
+  const idbSection = document.createElement("section");
+  idbSection.className = "home-section";
+  const idbHead = document.createElement("h2");
+  idbHead.textContent = "Stored in IndexedDB";
+  idbSection.appendChild(idbHead);
+  const idbBody = document.createElement("div");
+  idbBody.appendChild(loading("Scanning IndexedDB…"));
+  idbSection.appendChild(idbBody);
+  body.appendChild(idbSection);
 
-  const grid = document.createElement("div");
-  grid.className = "grid";
-  for (const db of dbs) {
+  const [shim, dbs] = await Promise.all([probeShim(), enumerateDbs()]);
+
+  openBody.innerHTML = "";
+  if (shim) {
+    const grid = document.createElement("div");
+    grid.className = "grid";
     const card = document.createElement("button");
     card.className = "card";
-    card.onclick = () => navigate({ kind: "database", db });
+    card.onclick = () => navigate({ kind: "repo", repo: shim });
     card.appendChild(icon("database"));
     const text = document.createElement("div");
     text.className = "card-text";
     const title = document.createElement("div");
     title.className = "title";
-    title.textContent = db.name;
+    title.textContent = shim.name;
     const sub = document.createElement("div");
     sub.className = "subtitle";
-    sub.textContent = `${db.docCount} document${db.docCount === 1 ? "" : "s"} · ${formatBytes(db.sizeBytes)}`;
+    sub.textContent = `${shim.docCount} document${shim.docCount === 1 ? "" : "s"}`;
     text.appendChild(title);
     text.appendChild(sub);
     card.appendChild(text);
     grid.appendChild(card);
+    openBody.appendChild(grid);
+  } else {
+    openBody.appendChild(renderShimHelp());
   }
-  body.appendChild(grid);
+
+  idbBody.innerHTML = "";
+  if (dbs.length === 0) {
+    idbBody.appendChild(empty("No automerge-repo databases detected on this page."));
+  } else {
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    for (const db of dbs) {
+      const card = document.createElement("button");
+      card.className = "card";
+      card.onclick = () => navigate({ kind: "database", db });
+      card.appendChild(icon("database"));
+      const text = document.createElement("div");
+      text.className = "card-text";
+      const title = document.createElement("div");
+      title.className = "title";
+      title.textContent = db.name;
+      const sub = document.createElement("div");
+      sub.className = "subtitle";
+      sub.textContent = `${db.docCount} document${db.docCount === 1 ? "" : "s"} · ${formatBytes(db.sizeBytes)}`;
+      text.appendChild(title);
+      text.appendChild(sub);
+      card.appendChild(text);
+      grid.appendChild(card);
+    }
+    idbBody.appendChild(grid);
+  }
+}
+
+function renderShimHelp(): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "shim-help";
+  const p = document.createElement("p");
+  p.className = "muted";
+  p.textContent = "To get live access, expose your Automerge Repo in your app like this:";
+  wrap.appendChild(p);
+  const code = document.createElement("pre");
+  code.className = "code";
+  code.textContent = "window.__AUTOMERGE_DEVTOOLS_REPO__ = { repo }";
+  wrap.appendChild(code);
+  return wrap;
+}
+
+// ──────────────────────────── Repo (live) ─────────────────────
+
+async function renderRepo(body: HTMLElement, repo: RepoInfo) {
+  const head = document.createElement("div");
+  head.className = "section-head";
+  head.appendChild(icon("database"));
+  const text = document.createElement("div");
+  text.className = "card-text";
+  const title = document.createElement("div");
+  title.className = "title";
+  title.textContent = repo.name;
+  const sub = document.createElement("div");
+  sub.className = "subtitle";
+  sub.textContent = `${repo.docCount} document${repo.docCount === 1 ? "" : "s"}`;
+  text.appendChild(title);
+  text.appendChild(sub);
+  head.appendChild(text);
+  body.appendChild(head);
+
+  body.appendChild(loading("Loading documents…"));
+  const docs = await listRepoDocs();
+  body.lastChild!.remove();
+
+  if (docs.length === 0) {
+    body.appendChild(empty("No documents open in this repo."));
+    return;
+  }
+
+  const list = document.createElement("div");
+  list.className = "doc-list";
+  for (const d of docs) {
+    const row = document.createElement("button");
+    row.className = "doc-row";
+    row.onclick = () => navigate({ kind: "repo-document", repo, docId: d.docId });
+    row.appendChild(icon("document"));
+    const id = document.createElement("div");
+    id.className = "doc-id";
+    id.textContent = d.docId;
+    row.appendChild(id);
+    const meta = document.createElement("div");
+    meta.className = "doc-meta";
+    meta.textContent = "live";
+    row.appendChild(meta);
+    list.appendChild(row);
+  }
+  body.appendChild(list);
+}
+
+async function renderRepoDocument(
+  body: HTMLElement,
+  _repo: RepoInfo,
+  docId: string,
+) {
+  const head = document.createElement("div");
+  head.className = "section-head";
+  head.appendChild(icon("document"));
+  const text = document.createElement("div");
+  text.className = "card-text";
+  const title = document.createElement("div");
+  title.className = "title";
+  title.textContent = docId;
+  const sub = document.createElement("div");
+  sub.className = "subtitle";
+  sub.textContent = "live";
+  text.appendChild(title);
+  text.appendChild(sub);
+  head.appendChild(text);
+  body.appendChild(head);
+
+  body.appendChild(
+    empty("Live document view will be wired up when the sync bridge lands."),
+  );
 }
 
 // ──────────────────────────── Database ────────────────────────
@@ -260,6 +415,31 @@ function toPlainJson(value: unknown): unknown {
 }
 
 // ──────────────────────────── Bridge ──────────────────────────
+
+async function probeShim(): Promise<RepoInfo | null> {
+  try {
+    return await inspectedAsync<RepoInfo | null>(`
+      const g = window.__AUTOMERGE_DEVTOOLS_REPO__;
+      if (!g || !g.repo) return null;
+      const handles = g.repo.handles || {};
+      return {
+        name: g.name || ("Repo for " + (window.location.host || "this page")),
+        docCount: Object.keys(handles).length,
+      };
+    `);
+  } catch {
+    return null;
+  }
+}
+
+async function listRepoDocs(): Promise<{ docId: string }[]> {
+  return inspectedAsync<{ docId: string }[]>(`
+    const g = window.__AUTOMERGE_DEVTOOLS_REPO__;
+    if (!g || !g.repo) return [];
+    const handles = g.repo.handles || {};
+    return Object.keys(handles).map((docId) => ({ docId }));
+  `);
+}
 
 async function enumerateDbs(): Promise<DbCard[]> {
   const raw = await inspectedAsync<
