@@ -101,17 +101,34 @@ function renderHeader(): HTMLElement {
   const crumbs = document.createElement("nav");
   crumbs.className = "crumbs";
 
-  const home = document.createElement("a");
-  home.href = "#";
-  home.textContent = "Automerge Dev Tools";
-  home.className = "crumb-home";
-  home.onclick = (e) => {
-    e.preventDefault();
-    navigate({ kind: "home" });
-  };
-  crumbs.appendChild(home);
-
-  if (state.kind === "database" || state.kind === "document") {
+  if (state.kind === "home") {
+    // Plain text, not a link — we're already on the home screen
+    const title = document.createElement("span");
+    title.className = "crumb-home";
+    title.textContent = "Automerge Dev Tools";
+    crumbs.appendChild(title);
+  } else if (state.kind === "database" || state.kind === "repo") {
+    // "Automerge Dev Tools" as a link back to home, no second crumb
+    const home = document.createElement("a");
+    home.href = "#";
+    home.textContent = "Automerge Dev Tools";
+    home.className = "crumb-home";
+    home.onclick = (e) => {
+      e.preventDefault();
+      navigate({ kind: "home" });
+    };
+    crumbs.appendChild(home);
+  } else if (state.kind === "document") {
+    // "Automerge / [icon] <dbname>" — two links
+    const home = document.createElement("a");
+    home.href = "#";
+    home.textContent = "Automerge";
+    home.className = "crumb-home";
+    home.onclick = (e) => {
+      e.preventDefault();
+      navigate({ kind: "home" });
+    };
+    crumbs.appendChild(home);
     crumbs.appendChild(sep());
     const dbLink = document.createElement("a");
     dbLink.href = "#";
@@ -126,7 +143,17 @@ function renderHeader(): HTMLElement {
       navigate({ kind: "database", db });
     };
     crumbs.appendChild(dbLink);
-  } else if (state.kind === "repo" || state.kind === "repo-document") {
+  } else if (state.kind === "repo-document") {
+    // "Automerge / [icon] Repo <name>" — two links
+    const home = document.createElement("a");
+    home.href = "#";
+    home.textContent = "Automerge";
+    home.className = "crumb-home";
+    home.onclick = (e) => {
+      e.preventDefault();
+      navigate({ kind: "home" });
+    };
+    crumbs.appendChild(home);
     crumbs.appendChild(sep());
     const link = document.createElement("a");
     link.href = "#";
