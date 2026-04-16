@@ -1,7 +1,7 @@
 import * as Automerge from "@automerge/automerge";
 import { Repo, stringifyAutomergeUrl } from "@automerge/automerge-repo";
 import type { DocumentId, DocHandle } from "@automerge/automerge-repo";
-import { JSONEditor, Mode } from "vanilla-jsoneditor";
+import { JSONEditor, Mode, type Content, type OnChangeStatus } from "vanilla-jsoneditor";
 import { DevtoolsNetworkAdapter, type Transport, type WireFrame } from "./adapter";
 
 type DbCard = {
@@ -347,12 +347,35 @@ async function renderRepoDocument(
     return;
   }
 
+  // Suppress editor.update() while a local edit is being applied so the
+  // handle's "change" event (which fires synchronously from handle.change())
+  // doesn't fight with the user's cursor position.
+  let localChange = false;
+
   const update = () => {
     if (!handle) return;
     const doc = handle.doc();
     const ops = Automerge.getAllChanges(doc).length;
     sub.textContent = `${ops} change${ops === 1 ? "" : "s"} · live`;
-    if (editor) editor.update({ json: toPlainJson(doc) as any });
+    if (editor && !localChange) editor.update({ json: toPlainJson(doc) as any });
+  };
+
+  const onEditorChange = (
+    content: Content,
+    _prev: Content,
+    { contentErrors }: OnChangeStatus,
+  ) => {
+    if (contentErrors || !handle) return;
+    // "json" mode — content has a .json property with the full tree.
+    if (!("json" in content) || content.json === undefined) return;
+    try {
+      localChange = true;
+      handle.change((doc: any) => {
+        reconcile(doc, content.json);
+      });
+    } finally {
+      localChange = false;
+    }
   };
 
   editor = new JSONEditor({
@@ -360,9 +383,9 @@ async function renderRepoDocument(
     props: {
       content: { json: toPlainJson(handle.doc()) },
       mode: Mode.tree,
-      readOnly: true,
       mainMenuBar: false,
       navigationBar: false,
+      onChange: onEditorChange,
     },
   });
   update();
@@ -486,6 +509,74 @@ function toPlainJson(value: unknown): unknown {
       return v;
     }),
   );
+}
+
+/**
+ * Recursively reconcile an Automerge proxy `target` to match `source` (plain
+ * JSON from the editor). Only paths that actually differ produce Automerge ops.
+ */
+function reconcile(target: any, source: any) {
+  if (target === source) return;
+  if (
+    source === null ||
+    source === undefined ||
+    typeof source !== "object" ||
+    typeof target !== "object" ||
+    target === null
+  ) {
+    // Primitive or null — caller handles assignment.
+    return;
+  }
+
+  if (Array.isArray(source)) {
+    // Truncate extra tail elements first (iterate backwards so indices stay valid).
+    if (Array.isArray(target)) {
+      for (let i = target.length - 1; i >= source.length; i--) {
+        Automerge.deleteAt(target, i);
+      }
+    }
+    for (let i = 0; i < source.length; i++) {
+      if (i < target.length) {
+        if (needsReplace(target[i], source[i])) {
+          target[i] = structuredCloneJson(source[i]);
+        } else {
+          reconcile(target[i], source[i]);
+        }
+      } else {
+        Automerge.insertAt(target, i, structuredCloneJson(source[i]));
+      }
+    }
+    return;
+  }
+
+  // Plain object.
+  const sourceKeys = new Set(Object.keys(source));
+  for (const k of Object.keys(target)) {
+    if (!sourceKeys.has(k)) delete target[k];
+  }
+  for (const k of sourceKeys) {
+    if (!(k in target) || needsReplace(target[k], source[k])) {
+      target[k] = structuredCloneJson(source[k]);
+    } else {
+      reconcile(target[k], source[k]);
+    }
+  }
+}
+
+/** True when the values differ and are not both containers we can recurse into. */
+function needsReplace(a: any, b: any): boolean {
+  if (a === b) return false;
+  if (a === null || b === null || a === undefined || b === undefined) return true;
+  if (typeof a !== typeof b) return true;
+  if (typeof a !== "object") return a !== b;
+  // Both objects/arrays — only replace if one is array and the other isn't.
+  return Array.isArray(a) !== Array.isArray(b);
+}
+
+/** Deep-clone a JSON-safe value (no Automerge proxies). */
+function structuredCloneJson(v: any): any {
+  if (v === null || typeof v !== "object") return v;
+  return JSON.parse(JSON.stringify(v));
 }
 
 // ──────────────────────────── Bridge ──────────────────────────
