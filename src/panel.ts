@@ -324,10 +324,10 @@ async function renderRepo(body: HTMLElement, repo: RepoInfo) {
     id.className = "doc-id";
     id.textContent = d.docId;
     row.appendChild(id);
-    const meta = document.createElement("div");
-    meta.className = "doc-meta";
-    meta.textContent = "live";
-    row.appendChild(meta);
+    const size = document.createElement("div");
+    size.className = "doc-meta";
+    size.textContent = formatBytes(d.sizeBytes);
+    row.appendChild(size);
     list.appendChild(row);
   }
   body.appendChild(list);
@@ -725,12 +725,17 @@ async function probeShim(): Promise<RepoInfo | null> {
   }
 }
 
-async function listRepoDocs(): Promise<{ docId: string }[]> {
-  return inspectedAsync<{ docId: string }[]>(`
+async function listRepoDocs(): Promise<{ docId: string; sizeBytes: number }[]> {
+  return inspectedAsync<{ docId: string; sizeBytes: number }[]>(`
     const g = window.__AUTOMERGE_DEVTOOLS_REPO__;
     if (!g || !g.repo) return [];
     const handles = g.repo.handles || {};
-    return Object.keys(handles).map((docId) => ({ docId }));
+    return Object.keys(handles).map((docId) => {
+      const h = handles[docId];
+      const doc = h && typeof h.docSync === "function" ? h.docSync() : null;
+      const sizeBytes = doc ? JSON.stringify(doc).length : 0;
+      return { docId, sizeBytes };
+    }).sort((a, b) => b.sizeBytes - a.sizeBytes);
   `);
 }
 
