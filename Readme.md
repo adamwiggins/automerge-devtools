@@ -1,7 +1,8 @@
 # Automerge Dev Tools
 
 This is a browser plugin that lets you inspect the contents of Automerge
-documents stored in your browser's IndexedDb.
+documents, either live on the current page or stored in your browser's
+IndexedDb.
 
 ## Loading in Firefox (temporary install)
 
@@ -9,6 +10,7 @@ documents stored in your browser's IndexedDb.
 2. Open `about:debugging#/runtime/this-firefox`
 3. Click **Load Temporary Add-on…**
 4. Select `extension/manifest.json`
+5. Open `about:addons`, select Automerge Dev Tools ... and turn permissions on
 5. Open any page, open DevTools, switch to the **Automerge** tab
 
 ## Loading in Chrome (temporary install)
@@ -24,7 +26,4 @@ documents stored in your browser's IndexedDb.
 
 Follow the instructions in the dev tools UI to set the `window` shim to your
 local Automerge Repo.
-
-You'll also need to go to about:addons, select Automerge Dev Tools ... and turn
-all permissions on.
 
