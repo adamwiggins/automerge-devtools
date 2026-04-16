@@ -346,13 +346,14 @@ async function renderRepoDocument(
   const title = document.createElement("div");
   title.className = "title";
   title.textContent = docId;
-  const sub = document.createElement("div");
-  sub.className = "subtitle";
-  sub.textContent = "Connecting…";
   text.appendChild(title);
-  text.appendChild(sub);
   head.appendChild(text);
   body.appendChild(head);
+
+  const statusEl = document.createElement("p");
+  statusEl.className = "muted";
+  statusEl.textContent = "Connecting…";
+  body.appendChild(statusEl);
 
   const editorHost = document.createElement("div");
   editorHost.className = "editor";
@@ -370,9 +371,13 @@ async function renderRepoDocument(
     handle = await repo.find(url);
     await handle.whenReady();
   } catch (e) {
-    sub.textContent = `Failed: ${String(e)}`;
+    statusEl.textContent = `Failed: ${String(e)}`;
     return;
   }
+
+  statusEl.remove();
+
+  let statsBar: HTMLElement | null = null;
 
   // Suppress editor.update() while a local edit is being applied so the
   // handle's "change" event (which fires synchronously from handle.change())
@@ -382,8 +387,13 @@ async function renderRepoDocument(
   const update = () => {
     if (!handle) return;
     const doc = handle.doc();
-    const ops = Automerge.getAllChanges(doc).length;
-    sub.textContent = `${ops} change${ops === 1 ? "" : "s"} · live`;
+    const stats = getDocStats(doc);
+    if (!statsBar) {
+      statsBar = renderStatsBar(stats, "live");
+      body.insertBefore(statsBar, editorHost);
+    } else {
+      updateStatsBar(statsBar, stats);
+    }
     if (editor && !localChange) editor.update({ json: toPlainJson(doc) as any });
   };
 
@@ -480,13 +490,14 @@ async function renderDocument(body: HTMLElement, db: DbCard, docId: string) {
   const title = document.createElement("div");
   title.className = "title";
   title.textContent = docId;
-  const sub = document.createElement("div");
-  sub.className = "subtitle";
-  sub.textContent = "Loading…";
   text.appendChild(title);
-  text.appendChild(sub);
   head.appendChild(text);
   body.appendChild(head);
+
+  const statusEl = document.createElement("p");
+  statusEl.className = "muted";
+  statusEl.textContent = "Loading…";
+  body.appendChild(statusEl);
 
   const editorHost = document.createElement("div");
   editorHost.className = "editor";
@@ -494,7 +505,7 @@ async function renderDocument(body: HTMLElement, db: DbCard, docId: string) {
 
   const chunks = await loadDocChunks(db.name, db.storeName, docId);
   if (chunks.length === 0) {
-    sub.textContent = "No chunks found for this document.";
+    statusEl.textContent = "No chunks found for this document.";
     return;
   }
 
@@ -508,12 +519,14 @@ async function renderDocument(body: HTMLElement, db: DbCard, docId: string) {
       doc = Automerge.loadIncremental(doc, binaries[i]);
     }
   } catch (e) {
-    sub.textContent = `Failed to load: ${String(e)}`;
+    statusEl.textContent = `Failed to load: ${String(e)}`;
     return;
   }
 
-  const ops = Automerge.getAllChanges(doc).length;
-  sub.textContent = `${formatBytes(totalBytes)} · ${ops} change${ops === 1 ? "" : "s"}`;
+  statusEl.remove();
+
+  const stats = getDocStats(doc);
+  body.insertBefore(renderStatsBar(stats, "stored"), editorHost);
 
   editor = createJSONEditor({
     target: editorHost,
@@ -604,6 +617,94 @@ function needsReplace(a: any, b: any): boolean {
 function structuredCloneJson(v: any): any {
   if (v === null || typeof v !== "object") return v;
   return JSON.parse(JSON.stringify(v));
+}
+
+// ──────────────────────────── Stats ──────────────────────────
+
+type DocStats = {
+  changes: number;
+  sizeBytes: number;
+  created: number | null;  // unix ms
+  modified: number | null; // unix ms
+};
+
+function getDocStats(doc: Automerge.Doc<unknown>): DocStats {
+  const raw = Automerge.getAllChanges(doc);
+  const sizeBytes = JSON.stringify(doc).length;
+  let created: number | null = null;
+  let modified: number | null = null;
+  for (const c of raw) {
+    const decoded = Automerge.decodeChange(c);
+    let t = decoded.time;
+    if (t && t > 0) {
+      // Automerge stores time as seconds since epoch; convert to ms
+      if (t < 1e12) t = t * 1000;
+      if (created === null || t < created) created = t;
+      if (modified === null || t > modified) modified = t;
+    }
+  }
+  return { changes: raw.length, sizeBytes, created, modified };
+}
+
+function renderStatsBar(stats: DocStats, status?: string): HTMLElement {
+  const bar = document.createElement("div");
+  bar.className = "stats-bar";
+  bar.appendChild(statCell("changes", String(stats.changes)));
+  bar.appendChild(statCell("size", formatBytes(stats.sizeBytes)));
+  bar.appendChild(statCell("modified", stats.modified ? formatRelativeTime(stats.modified) : "—"));
+  bar.appendChild(statCell("created", stats.created ? formatRelativeTime(stats.created) : "—"));
+  if (status) bar.appendChild(statCell("status", status));
+  return bar;
+}
+
+function updateStatsBar(bar: HTMLElement, stats: DocStats) {
+  const cells = bar.querySelectorAll<HTMLElement>(".stat-value");
+  if (cells.length >= 4) {
+    cells[0].textContent = String(stats.changes);
+    cells[1].textContent = formatBytes(stats.sizeBytes);
+    cells[2].textContent = stats.modified ? formatRelativeTime(stats.modified) : "—";
+    cells[3].textContent = stats.created ? formatRelativeTime(stats.created) : "—";
+  }
+}
+
+function statCell(label: string, value: string): HTMLElement {
+  const cell = document.createElement("div");
+  cell.className = "stat-cell";
+  const lbl = document.createElement("div");
+  lbl.className = "stat-label";
+  lbl.textContent = label;
+  const val = document.createElement("div");
+  val.className = "stat-value";
+  val.textContent = value;
+  cell.appendChild(lbl);
+  cell.appendChild(val);
+  return cell;
+}
+
+function formatRelativeTime(ts: number): string {
+  const now = Date.now();
+  const diff = now - ts;
+  if (diff < 0) return formatAbsDate(ts);
+  const seconds = Math.floor(diff / 1000);
+  if (seconds < 5) return "just now";
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return formatAbsDate(ts);
+}
+
+function formatAbsDate(ts: number): string {
+  const d = new Date(ts);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const now = new Date();
+  const month = months[d.getMonth()];
+  const day = d.getDate();
+  if (d.getFullYear() !== now.getFullYear()) return `${month} ${day}, ${d.getFullYear()}`;
+  return `${month} ${day}`;
 }
 
 // ──────────────────────────── Bridge ──────────────────────────

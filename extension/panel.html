@@ -151,6 +151,20 @@
     }
     .doc-meta { color: var(--muted); font-size: 12px; min-width: 60px; text-align: right; }
 
+    /* Stats bar */
+    .stats-bar {
+      display: flex;
+      gap: 24px;
+      padding: 10px 12px;
+      background: var(--hover);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      margin-bottom: 8px;
+    }
+    .stat-cell { display: flex; flex-direction: column; gap: 2px; }
+    .stat-label { font-size: 11px; color: var(--muted); text-transform: lowercase; }
+    .stat-value { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
     /* Document view */
     .editor {
       margin-top: 8px;
