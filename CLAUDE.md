@@ -234,6 +234,13 @@ So `src/panel.ts` has an `inspectedAsync` helper that:
 2. Polls that slot with small sync `eval` calls until `{ done: true }`.
 3. Deletes the slot and returns `result` (or throws `error`).
 
+**Cross-browser caveat:** Firefox's `browser.devtools.inspectedWindow.eval`
+is Promise-based (resolves to `[result, exceptionInfo]`). Chrome's is
+callback-based — the Promise form resolves to `undefined`. `inspectedEval`
+handles both by passing a callback (third arg; Chrome uses it, Firefox
+ignores it) and chaining on the Promise return (Firefox uses it, Chrome
+returns void). A `settled` guard prevents double-resolution.
+
 Results must be JSON-serializable. **`Uint8Array` does not cross the
 bridge** — it comes back as `{}`. For doc reconstruction, `loadDocChunks`
 base64-encodes each chunk's `value.binary` in the page (via
