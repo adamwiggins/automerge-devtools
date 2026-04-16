@@ -1,3 +1,4 @@
+if (typeof browser === "undefined") (globalThis as any).browser = chrome;
 import * as Automerge from "@automerge/automerge";
 import { Repo, stringifyAutomergeUrl } from "@automerge/automerge-repo";
 import type { DocumentId, DocHandle } from "@automerge/automerge-repo";
@@ -53,12 +54,19 @@ function navigate(next: View) {
 let panelRepo: Repo | null = null;
 function getPanelRepo(): Repo {
   if (panelRepo) return panelRepo;
-  const port = browser.runtime.connect({ name: "amdt-panel" });
-  port.postMessage({ tabId: browser.devtools.inspectedWindow.tabId });
   const handlers = new Set<(f: WireFrame) => void>();
-  port.onMessage.addListener((frame: unknown) => {
-    for (const h of Array.from(handlers)) h(frame as WireFrame);
-  });
+  // Mutable port — replaced on reconnect when Chrome's service worker
+  // is killed and the port drops.
+  let port: browser.runtime.Port;
+  function connectPort() {
+    port = browser.runtime.connect({ name: "amdt-panel" });
+    port.postMessage({ tabId: browser.devtools.inspectedWindow.tabId });
+    port.onMessage.addListener((frame: unknown) => {
+      for (const h of Array.from(handlers)) h(frame as WireFrame);
+    });
+    port.onDisconnect.addListener(() => connectPort());
+  }
+  connectPort();
   const transport: Transport = {
     send(frame) {
       port.postMessage(frame);
@@ -935,15 +943,37 @@ async function inspectedAsync<T>(body: string): Promise<T> {
 }
 
 async function inspectedEval<T = unknown>(expr: string): Promise<T> {
-  // Firefox's eval resolves to [result, exceptionInfo].
-  const [result, errorInfo] = (await browser.devtools.inspectedWindow.eval(expr)) as [
-    T,
-    { isException?: boolean; isError?: boolean; value?: string } | undefined,
-  ];
-  if (errorInfo && (errorInfo.isException || errorInfo.isError)) {
-    throw new Error(errorInfo.value || "eval failed");
-  }
-  return result;
+  // Firefox's browser.* returns a Promise<[result, exceptionInfo]>.
+  // Chrome's chrome.* is callback-based (the Promise form, when it exists,
+  // resolves to undefined). We pass an explicit callback as the third arg
+  // (Chrome uses it; Firefox ignores extra args) and also handle the Promise
+  // return (Firefox). Whichever fires first wins.
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const handle = (result: T, errorInfo?: any) => {
+      if (settled) return;
+      settled = true;
+      if (errorInfo && (errorInfo.isException || errorInfo.isError)) {
+        reject(new Error(errorInfo.value || "eval failed"));
+      } else {
+        resolve(result);
+      }
+    };
+    const ret = (browser.devtools.inspectedWindow as any).eval(
+      expr,
+      {},
+      (result: any, errorInfo: any) => handle(result as T, errorInfo),
+    );
+    if (ret && typeof ret.then === "function") {
+      ret.then(
+        (raw: any) => {
+          if (Array.isArray(raw)) handle(raw[0] as T, raw[1]);
+          else handle(raw as T);
+        },
+        (err: any) => { if (!settled) { settled = true; reject(err); } },
+      );
+    }
+  });
 }
 
 function sleep(ms: number) {

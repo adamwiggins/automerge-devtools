@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import wasm from "vite-plugin-wasm";
 import topLevelAwait from "vite-plugin-top-level-await";
 import { resolve } from "node:path";
+import { copyFileSync } from "node:fs";
 
 // Patch cbor-x to skip its `new Function('')` capability probe, which
 // triggers CSP warnings in the extension panel. The probe's catch block
@@ -19,8 +20,24 @@ function cborxNoEval() {
   };
 }
 
+// Copy the browser-specific manifest into extension/manifest.json.
+// Default is Firefox; set BROWSER=chrome for Chrome.
+const targetBrowser = process.env.BROWSER ?? "firefox";
+function copyManifest() {
+  const src = targetBrowser === "chrome" ? "manifest.chrome.json" : "manifest.firefox.json";
+  return {
+    name: "copy-manifest",
+    writeBundle() {
+      copyFileSync(
+        resolve(__dirname, "extension", src),
+        resolve(__dirname, "extension/manifest.json"),
+      );
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [wasm(), topLevelAwait(), cborxNoEval()],
+  plugins: [wasm(), topLevelAwait(), cborxNoEval(), copyManifest()],
   base: "./",
   build: {
     outDir: "extension/dist",

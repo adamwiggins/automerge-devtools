@@ -4,6 +4,7 @@
 // port), which in turn relays to the devtools panel.
 
 (() => {
+  if (typeof browser === "undefined") (globalThis as any).browser = chrome;
   const MSG_TAG = "amdt";
 
   // Inject the page-world script as early as possible.
@@ -16,15 +17,21 @@
   let injectReady = false;
   const pendingToPage: any[] = [];
 
-  const port = browser.runtime.connect({ name: "amdt-content" });
-
-  port.onMessage.addListener((frame: any) => {
-    if (injectReady) {
-      window.postMessage({ source: MSG_TAG, dir: "content→page", frame }, "*");
-    } else {
-      pendingToPage.push(frame);
-    }
-  });
+  // Port to the background script. Wrapped in a reconnect loop so that
+  // Chrome's service-worker lifecycle (kill after idle) is transparent.
+  let port: browser.runtime.Port;
+  function connectPort() {
+    port = browser.runtime.connect({ name: "amdt-content" });
+    port.onMessage.addListener((frame: any) => {
+      if (injectReady) {
+        window.postMessage({ source: MSG_TAG, dir: "content→page", frame }, "*");
+      } else {
+        pendingToPage.push(frame);
+      }
+    });
+    port.onDisconnect.addListener(() => connectPort());
+  }
+  connectPort();
 
   window.addEventListener("message", (event) => {
     if (event.source !== window) return;

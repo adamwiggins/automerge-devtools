@@ -3,6 +3,7 @@
 // direction while one side isn't yet connected.
 
 (() => {
+  if (typeof browser === "undefined") (globalThis as any).browser = chrome;
   type Frame = any;
   type TabState = {
     contentPort: browser.runtime.Port | null;

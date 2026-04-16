@@ -5,10 +5,20 @@ documents stored in your browser's IndexedDb.
 
 ## Loading in Firefox (temporary install)
 
-1. Open `about:debugging#/runtime/this-firefox`
-2. Click **Load Temporary Add-on…**
-3. Select `extension/manifest.json`
-4. Open any page, open DevTools, switch to the **Automerge** tab
+1. `npm run build`
+2. Open `about:debugging#/runtime/this-firefox`
+3. Click **Load Temporary Add-on…**
+4. Select `extension/manifest.json`
+5. Open any page, open DevTools, switch to the **Automerge** tab
+
+## Loading in Chrome (temporary install)
+
+1. `npm run build:chrome`
+2. Open `chrome://extensions`
+3. Enable **Developer mode** (toggle in the top-right)
+4. Click **Load unpacked**
+5. Select the `extension/` directory
+6. Open any page, open DevTools, switch to the **Automerge** tab
 
 ## Live sync
 

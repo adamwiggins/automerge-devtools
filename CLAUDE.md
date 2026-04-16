@@ -1,15 +1,9 @@
 # Automerge Dev Tools
 
-Firefox WebExtension that adds a DevTools panel for inspecting Automerge
-documents stored in the inspected page's IndexedDB. Inspired by LiveStore's
-devtools (https://docs.livestore.dev/reference/devtools/).
-
-## Target
-
-Firefox first (MV3). Chrome later — the `browser.devtools.*` APIs are
-portable, but Chrome's MV3 service-worker constraints around WASM are why
-we're not starting there. The panel itself is a normal extension page, so
-WASM loading from `moz-extension://` works fine.
+WebExtension (MV3) that adds a DevTools panel for inspecting Automerge
+documents stored in the inspected page's IndexedDB. Works on Firefox and
+Chrome. Inspired by LiveStore's devtools
+(https://docs.livestore.dev/reference/devtools/).
 
 ## Layout
 
@@ -39,7 +33,9 @@ WASM loading from `moz-extension://` works fine.
     port and the devtools-panel port by `tabId`, buffering frames in
     either direction until both sides are present. Also zero-imports.
 - `extension/` — the unpacked WebExtension
-  - `manifest.json`, `devtools.html`, `panel.html` are hand-written.
+  - `manifest.json` is generated at build time from `manifest.firefox.json`
+    or `manifest.chrome.json` depending on the `BROWSER` env var.
+  - `devtools.html`, `panel.html` are hand-written.
   - `icons/database.svg` — used both as the extension icon (manifest
     `icons` 48/96) and the devtools panel tab icon.
   - `extension/dist/` is Vite's output (gitignored). HTML files load
@@ -50,26 +46,36 @@ WASM loading from `moz-extension://` works fine.
 
 ## Build / dev
 
-- `npm run build` — one-shot build into `extension/dist/`.
-- `npm run dev` — `vite build --watch`; after each rebuild, click "Reload"
-  on the temporary add-on in `about:debugging`.
+- `npm run build` — one-shot Firefox build into `extension/dist/`.
+- `npm run build:chrome` — one-shot Chrome build.
+- `npm run dev` — `vite build --watch` (Firefox); after each rebuild,
+  click "Reload" on the temporary add-on in `about:debugging`.
+- `npm run dev:chrome` — same, but targeting Chrome.
+
+Each build copies the appropriate manifest (`manifest.firefox.json` or
+`manifest.chrome.json`) → `extension/manifest.json`.
 
 ## Loading in Firefox
 
 `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** →
 pick `extension/manifest.json`.
 
-Gotchas:
+## Loading in Chrome
+
+`chrome://extensions` → enable **Developer mode** → **Load unpacked** →
+pick the `extension/` directory (after `npm run build:chrome`).
+
+## Gotchas
+
 - Devtools panels only register when DevTools is (re)opened *after* the
-  add-on is loaded. Close DevTools fully and reopen.
-- Panels don't attach to `about:`, `moz-extension:`, or New Tab — test on a
-  regular `http(s)://` page.
-- Errors from `devtools.js` surface in the extension's own inspector
-  (about:debugging → Inspect), not the page's DevTools console. Errors
-  from `panel.js` surface in the panel's own inspector — right-click
-  inside the Automerge tab → Inspect Accessibility Properties is NOT it;
-  use about:debugging → Inspect on the extension and switch context, or
-  detach the devtools window and inspect that.
+  add-on is loaded. Close DevTools fully and reopen. (Both browsers.)
+- Panels don't attach to `about:`, `moz-extension:`, `chrome://`, or
+  New Tab — test on a regular `http(s)://` page.
+- Errors from `devtools.js` surface in the extension's own inspector,
+  not the page's DevTools console. Errors from `panel.js` surface in
+  the panel's own inspector. On Firefox use about:debugging → Inspect
+  on the extension; on Chrome use `chrome://extensions` → Inspect
+  views → the devtools page, or right-click the panel and Inspect.
 - The panel page is subject to the extension CSP
   (`script-src 'self' 'wasm-unsafe-eval'`). No inline event handlers in
   `panel.html` — not even `onerror="this.remove()"` on a `<link>`. Wire
@@ -83,6 +89,13 @@ Gotchas:
   `about:addons` → Automerge Dev Tools → Permissions → enable
   "Access your data for all websites" once. Long-term fix would be to
   drop the always-on permission and inject on demand under `activeTab`.
+- **Chrome service-worker lifecycle.** Chrome's MV3 background is a
+  service worker that can be terminated after ~30 s of idle. When this
+  happens, all `runtime.Port` connections are dropped. Both the
+  content script and the panel auto-reconnect on `port.onDisconnect`;
+  the Automerge sync protocol resumes from where it left off (or
+  re-syncs from scratch if sync-state was lost — a few extra round
+  trips at most).
 - CSP warnings about `Missing 'unsafe-eval'` pointing at a `new
   Function('')` inside `panel.js` are noise — that's a cbor-x (pulled
   in by `automerge-repo`) capability probe wrapped in try/catch; it
@@ -285,7 +298,21 @@ load the doc anyway) via `Automerge.getAllChanges(doc).length`.
   separate actor (no race with IDB).
 - Live updates for the IDB-only views: poll or hook IndexedDB writes
   so "Stored in IndexedDB" stats refresh without a manual reload.
-- Chrome port: `browser` → `chrome`, adapt manifest, verify WASM loads
-  under MV3 service-worker constraints. The panel is a regular
-  extension page so it should be fine; the background script is the
-  part that'll need to become a proper service worker.
+## Cross-browser compat
+
+Source code uses Firefox's `browser.*` APIs throughout. A one-line shim
+at the top of each entry point (`if (typeof browser === "undefined")
+(globalThis as any).browser = chrome;`) polyfills it from Chrome's
+`chrome.*` namespace. Types come from `@types/firefox-webext-browser`;
+`src/env.d.ts` declares `chrome` with the same shape.
+
+The manifests differ only in the `background` key (Firefox:
+`{ scripts: [...] }`, Chrome: `{ service_worker: ..., type: "module" }`)
+and Firefox's `browser_specific_settings`. The build copies the right
+template (`manifest.firefox.json` or `manifest.chrome.json`) into
+`extension/manifest.json` based on the `BROWSER` env var.
+
+Chrome's service worker can be killed when idle. Both the content
+script and the panel reconnect their `runtime.Port` on `onDisconnect`.
+The Automerge sync protocol is designed for intermittent connectivity,
+so reconnection is seamless — at most a few extra sync round-trips.
