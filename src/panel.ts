@@ -1,7 +1,7 @@
 import * as Automerge from "@automerge/automerge";
 import { Repo, stringifyAutomergeUrl } from "@automerge/automerge-repo";
 import type { DocumentId, DocHandle } from "@automerge/automerge-repo";
-import { JSONEditor, Mode, type Content, type OnChangeStatus } from "vanilla-jsoneditor";
+import { createJSONEditor, Mode, type Content, type OnChangeStatus } from "vanilla-jsoneditor";
 import { DevtoolsNetworkAdapter, type Transport, type WireFrame } from "./adapter";
 
 type DbCard = {
@@ -32,7 +32,7 @@ type View =
 
 const appEl = document.getElementById("app")!;
 let state: View = { kind: "home" };
-let editor: JSONEditor | null = null;
+let editor: ReturnType<typeof createJSONEditor> | null = null;
 let viewCleanup: (() => void) | null = null;
 
 function navigate(next: View) {
@@ -378,7 +378,7 @@ async function renderRepoDocument(
     }
   };
 
-  editor = new JSONEditor({
+  editor = createJSONEditor({
     target: editorHost,
     props: {
       content: { json: toPlainJson(handle.doc()) },
@@ -488,7 +488,7 @@ async function renderDocument(body: HTMLElement, db: DbCard, docId: string) {
   const ops = Automerge.getAllChanges(doc).length;
   sub.textContent = `${formatBytes(totalBytes)} · ${ops} change${ops === 1 ? "" : "s"}`;
 
-  editor = new JSONEditor({
+  editor = createJSONEditor({
     target: editorHost,
     props: {
       content: { json: toPlainJson(doc) },
@@ -801,16 +801,16 @@ async function inspectedAsync<T>(body: string): Promise<T> {
   throw new Error("inspectedAsync timed out after 30s");
 }
 
-function inspectedEval<T = unknown>(expr: string): Promise<T> {
-  return new Promise((resolve, reject) => {
-    browser.devtools.inspectedWindow.eval(expr, (result, errorInfo) => {
-      if (errorInfo && (errorInfo.isException || errorInfo.isError)) {
-        reject(new Error(errorInfo.value || "eval failed"));
-      } else {
-        resolve(result as T);
-      }
-    });
-  });
+async function inspectedEval<T = unknown>(expr: string): Promise<T> {
+  // Firefox's eval resolves to [result, exceptionInfo].
+  const [result, errorInfo] = (await browser.devtools.inspectedWindow.eval(expr)) as [
+    T,
+    { isException?: boolean; isError?: boolean; value?: string } | undefined,
+  ];
+  if (errorInfo && (errorInfo.isException || errorInfo.isError)) {
+    throw new Error(errorInfo.value || "eval failed");
+  }
+  return result;
 }
 
 function sleep(ms: number) {
