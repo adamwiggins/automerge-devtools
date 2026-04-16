@@ -88,16 +88,18 @@
     whenReady() {
       return this.readyPromise;
     }
-    connect(peerId: string, peerMetadata?: any) {
-      console.log("[amdt page] adapter.connect", peerId);
-      this.peerId = peerId;
-      this.peerMetadata = peerMetadata;
-      sendFrame({ kind: "hello", peerId, peerMetadata });
+    private markReady() {
       if (!this.ready) {
         this.ready = true;
         this.resolveReady();
         this.emit("ready", { network: this });
       }
+    }
+    connect(peerId: string, peerMetadata?: any) {
+      console.log("[amdt page] adapter.connect", peerId);
+      this.peerId = peerId;
+      this.peerMetadata = peerMetadata;
+      sendFrame({ kind: "hello", peerId, peerMetadata });
     }
     send(message: any) {
       console.log("[amdt page] adapter.send", message.type, message.documentId);
@@ -124,6 +126,7 @@
             peerId: frame.peerId,
             peerMetadata: frame.peerMetadata || {},
           });
+          this.markReady();
         }
         if (this.peerId) {
           sendFrame({
@@ -139,6 +142,7 @@
             peerId: frame.peerId,
             peerMetadata: frame.peerMetadata || {},
           });
+          this.markReady();
         }
       } else if (frame.kind === "bye") {
         if (this.remotePeerId === frame.peerId) {

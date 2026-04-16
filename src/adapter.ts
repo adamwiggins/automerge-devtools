@@ -109,6 +109,14 @@ export class DevtoolsNetworkAdapter extends EventEmitter {
     return this.readyPromise;
   }
 
+  private markReady() {
+    if (!this.ready) {
+      this.ready = true;
+      this.resolveReady();
+      this.emit("ready", { network: this });
+    }
+  }
+
   connect(peerId: string, peerMetadata?: any) {
     console.log("[amdt panel] adapter.connect", peerId);
     this.peerId = peerId;
@@ -117,11 +125,6 @@ export class DevtoolsNetworkAdapter extends EventEmitter {
       this.handleFrame(frame),
     );
     this.transport.send({ kind: "hello", peerId, peerMetadata });
-    if (!this.ready) {
-      this.ready = true;
-      this.resolveReady();
-      this.emit("ready", { network: this });
-    }
   }
 
   send(message: any) {
@@ -155,6 +158,7 @@ export class DevtoolsNetworkAdapter extends EventEmitter {
           peerId: frame.peerId,
           peerMetadata: frame.peerMetadata || {},
         });
+        this.markReady();
       }
       // Echo so the initiator also learns our peerId, even if their hello
       // reached us before we called connect().
@@ -172,6 +176,7 @@ export class DevtoolsNetworkAdapter extends EventEmitter {
           peerId: frame.peerId,
           peerMetadata: frame.peerMetadata || {},
         });
+        this.markReady();
       }
     } else if (frame.kind === "bye") {
       if (this.remotePeerId === frame.peerId) {
